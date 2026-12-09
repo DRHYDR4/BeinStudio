@@ -1,6 +1,6 @@
 [package]
 name = "beinstudio"
-version = "0.1.0"
+version = "0.2.0"
 description = "BeinStudio — Voicebox + Concat in one app for Bein216 promo videos"
 authors = ["Bein216"]
 edition = "2021"
