@@ -86,3 +86,104 @@ audio { width: 100%; margin-top: 10px; }
   white-space: pre-wrap; word-break: break-word; direction: ltr; text-align: left;
 }
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 14px; }
+
+/* Progress bar (voice generation + export) */
+.progress {
+  height: 12px; background: #170d2b; border: 1px solid var(--border);
+  border-radius: 999px; overflow: hidden; margin-top: 10px;
+}
+.progress .bar {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--gold), var(--gold-soft));
+  border-radius: 999px; transition: width .4s ease;
+}
+
+/* Pre-flight checklist */
+.preflight { display: grid; gap: 6px; margin: 8px 0; }
+.pf-head { font-size: 14px; font-weight: 700; color: var(--gold-soft); }
+.pf-row {
+  display: flex; gap: 8px; align-items: center;
+  background: #170d2b; border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 10px; font-size: 13px;
+}
+.pf-row.ok { border-color: #2c6b45; }
+.pf-row.bad { border-color: #7a2b2b; }
+.pf-icon { font-weight: 900; flex: 0 0 auto; }
+.pf-row.ok .pf-icon { color: var(--green); }
+.pf-row.bad .pf-icon { color: var(--red); }
+.pf-text { flex: 1; word-break: break-word; }
+.pf-btn { flex: 0 0 auto; }
+.warn { color: #ffb454; }
+
+/* Tabs (studio / management) */
+.tabs {
+  display: flex; gap: 8px; max-width: 960px; margin: 0 auto;
+  padding: 12px 18px 0;
+}
+.tab {
+  background: var(--purple-2); color: var(--text);
+  border: 1px solid var(--border); border-bottom: none;
+  border-radius: 10px 10px 0 0; padding: 10px 20px;
+  font-size: 16px; font-weight: 700; cursor: pointer;
+}
+.tab.active { background: var(--card); color: var(--gold-soft); border-color: var(--gold); }
+
+/* Management tab */
+.mgmt { max-width: 960px; margin: 0 auto; padding: 18px; display: grid; gap: 16px; }
+.counters {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.counter, .price-card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px;
+}
+.c-title { color: var(--muted); font-size: 13px; }
+.c-value { color: var(--gold-soft); font-size: 20px; font-weight: 800; margin-top: 4px; }
+.c-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.mgmt-body { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: start; }
+.modules {
+  display: grid; gap: 6px; position: sticky; top: 70px;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 14px; padding: 10px;
+}
+.mod-btn {
+  background: transparent; color: var(--text); border: 1px solid transparent;
+  border-radius: 8px; padding: 8px 10px; font-size: 14px;
+  cursor: pointer; text-align: right;
+}
+.mod-btn:hover { border-color: var(--border); }
+.mod-btn.active { background: var(--gold); color: #1b1035; font-weight: 800; }
+.module-content {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 14px; padding: 18px; display: grid; gap: 12px;
+  align-content: start;
+}
+.module-content h2 { margin: 0; }
+.module-content h3 { margin: 0 0 8px; font-size: 15px; color: var(--gold-soft); }
+.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tbl th, .tbl td {
+  border-bottom: 1px solid var(--border); padding: 8px 6px;
+  text-align: right; vertical-align: top;
+}
+.tbl th { color: var(--muted); font-size: 12px; }
+.badge {
+  display: inline-block; padding: 2px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 700;
+}
+.badge.ok { background: #1d5c35; color: var(--green); }
+.badge.frozen { background: #5c1d1d; color: var(--red); }
+.item {
+  background: #170d2b; border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px;
+}
+.item-title { font-weight: 700; font-size: 15px; }
+.form {
+  background: #170d2b; border: 1px dashed var(--border);
+  border-radius: 10px; padding: 12px; display: grid; gap: 8px;
+}
+.price-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.hint.gold { color: var(--gold-soft); }

@@ -23,6 +23,12 @@
   </div>
 </header>
 
+<nav class="tabs">
+  <button id="tabBtnStudio" class="tab active">🎬 الاستوديو</button>
+  <button id="tabBtnMgmt" class="tab">📋 الإدارة</button>
+</nav>
+
+<div id="tabStudio">
 <main>
   <!-- Step 1: voice -->
   <section class="card">
@@ -43,6 +49,7 @@
       <button id="btnGenerate" class="btn primary">🎙️ توليد الصوت</button>
       <span class="hint" id="voiceStatus"></span>
     </div>
+    <div class="progress" id="voiceProgress" style="display:none"><div class="bar" id="voiceBar"></div></div>
     <audio id="audioPreview" controls style="display:none"></audio>
     <p class="fileline" id="voiceFile"></p>
   </section>
@@ -62,18 +69,38 @@
   <section class="card">
     <h2><span class="step">3</span> تصدير فيديو البرومو</h2>
     <p class="hint" id="pipelineNote"></p>
+    <div id="preflightList" class="preflight"></div>
+    <p class="hint warn" id="exportBlocked"></p>
     <div class="row">
       <button id="btnExport" class="btn primary big">🎬 تصدير فيديو البرومو</button>
       <button id="btnConcat" class="btn">فتح في Concat</button>
       <button id="btnReveal" class="btn ghost">فتح مجلد النتائج</button>
     </div>
+    <div class="progress" id="exportProgress" style="display:none"><div class="bar" id="exportBar"></div></div>
+    <p class="hint" id="exportStage"></p>
     <pre id="exportLog" class="log" style="display:none"></pre>
     <p class="fileline" id="exportResult"></p>
   </section>
 </main>
+</div>
+
+<!-- Management tab (sud-ai modules, rebuilt for Bein216) -->
+<div id="tabMgmt" style="display:none">
+  <div class="mgmt">
+    <div class="counters" id="counterCards"><p class="hint">…</p></div>
+    <div class="mgmt-body">
+      <aside class="modules" id="moduleList"></aside>
+      <section class="module-content" id="mgmtContent">
+        <h2>الإدارة</h2>
+        <p class="hint">اختار وحدة من القائمة — الوكلاء، اللاعبون، الطلبات، المالية، العروض، الأسعار، الدعم، التتبع، التواصل، العمليات، العدادات، بحث، القواعد، الملفات.</p>
+        <p class="hint">البيانات محلية (ملفات JSON في مجلد التطبيق)، بلا سيرفر وبلا إرسال تلقائي. الأرقام التجارية (تسجيلات/إيداعات/مبيعات) ما تظهرش حتى يبعثها HYDRA.</p>
+      </section>
+    </div>
+  </div>
+</div>
 
 <footer>
-  <span>BeinStudio v0.1.0 — Voicebox (صوت) + Concat (مونتاج) — مجاني ومحلي</span>
+  <span>BeinStudio v0.2.0 — Voicebox (صوت) + Concat (مونتاج) + الإدارة — مجاني ومحلي</span>
 </footer>
 
 <script src="main.js"></script>
