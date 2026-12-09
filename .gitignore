@@ -1,0 +1,12 @@
+# Rust / Tauri build outputs (regenerable with `cargo build` / `cargo tauri build`)
+/src-tauri/target/
+/src-tauri/gen/
+
+# Generated media (voices + exported videos) — local only, can be large
+/output/
+
+# Logs
+*.log
+
+# macOS
+.DS_Store
