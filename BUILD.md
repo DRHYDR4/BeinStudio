@@ -81,7 +81,11 @@ cannot be verified". Fix (no terminal needed):
 1. Right-click (Control-click) `BeinStudio.app` → **Open** → **Open**.
 2. After the first open it launches normally from then on.
 
-Or from a terminal: `xattr -dr com.apple.quarantine /Applications/BeinStudio.app`.
+Or from a terminal (use this if macOS says the app is "damaged"):
+`xattr -cr /Applications/BeinStudio.app`.
+
+Full one-page guide with both options and troubleshooting: see
+[README.md](README.md) "First launch on your Mac — Gatekeeper".
 
 ## Signed + notarized build (proper distribution, optional)
 
@@ -111,6 +115,18 @@ Or from a terminal: `xattr -dr com.apple.quarantine /Applications/BeinStudio.app
    the exact known command with `TMPDIR` pointed at the workspace and never
    starts a second instance while port 17493 is listening.
 5. **Open in Concat** — launches the installed Concat binary for fine editing.
+
+## What the app does (v0.2.0 — Management tab)
+
+Everything in v1, plus the **📋 الإدارة** tab: sud-ai modules rebuilt for
+Bein216 (agents, players, orders, finance, offers, catalog, support,
+tracking, contact, operations, counters, search, rules, files). Details in
+[README.md](README.md) "Management tab (v0.2.0)". Data lives in local JSON
+under `~/workspace/bein216/beinstudio/mgmt/`; the jackpot card reads live
+from bein216.com on demand (parsed from the homepage's jackpot levels) and
+is never stored. No commercial number is ever invented — registrations,
+deposits, sales and active players stay "من عند HYDRA" until he supplies
+them.
 
 ## Paths the app looks for (in order)
 
@@ -168,18 +184,59 @@ Test checklist (Linux proof):
 - [ ] Voicebox status shows healthy
 - [ ] engine + voice lists populate (Arabic voices first)
 - [ ] media grid lists the dec08 posters
+- [ ] pre-flight list renders: Voicebox, Concat, pipeline script, poster2clip,
+  python3, ffmpeg, output folder, Voicebox server — with an action button
+  on each missing item and Export disabled + a reason while anything hard
+  is missing
+- [ ] voice generation shows a progress bar + stage + elapsed seconds
+- [ ] export shows staged progress and a determinate frame count
+  (e.g. "التصدير: 180/300 إطار…") while Concat exports
+- [ ] export returns ONLY `promo-<job_id>.mp4` for its own job — never the
+  newest mp4 in the output folder (see "Known limits")
 
 **Honest limit:** this repo was built on a Linux VM. No signed macOS app was
 produced here — codesigning/notarization is impossible on Linux. The Linux
 build is proof the code compiles and runs; the Mac `.dmg` comes from Option
 A or B above.
 
+## E2E export test (Linux, backend path)
+
+The full UI click-through cannot be driven headlessly (no automation hook
+in the webview), so the Linux E2E test runs the exact backend path the
+`export_promo` Rust command runs, in the same order with the same
+arguments — poster → `poster2clip.py --out output/clip-<job_id>.mp4` →
+`voicebox-concat-pipeline.py --text … --clip … --voice … --model … --name
+promo-<job_id> --out output/promo-<job_id>.mp4` — then verifies the mp4
+with ffprobe (duration, resolution, audio present) and checks the
+`export_status` rule: only `promo-<job_id>.mp4` is accepted for that job.
+
+The final **Mac UI E2E test still needs HYDRA on his Mac**: open the app,
+check the pre-flight list, generate a voice, export one promo from the UI,
+and confirm the finished mp4 plays.
+
 ## Known limits (v1)
 
 - Export needs the pipeline script; if it is missing the button is disabled
-  with an honest message (no fake export).
+  with an honest message (no fake export). The same applies to python3,
+  ffmpeg, Voicebox and Concat — the pre-flight list shows exactly what is
+  missing and how to get it.
+- Export output is strictly `output/promo-<job_id>.mp4` for its own job.
+  `export_status` never falls back to "the newest mp4 in the folder" — if
+  the expected file is missing it returns an explicit error naming the
+  expected path.
 - Voice generation on CPU is slow (~80s for ~7s of audio on this VM) — the
-  app shows progress text while it works.
+  app shows a progress bar + stage + elapsed seconds while it works.
 - The app only stops a Voicebox server it started itself; an externally
   started server must be stopped from its own terminal.
 - No codesigning/notarization from Linux (see macOS section above).
+
+## Paths and env overrides
+
+- `BEINSTUDIO_VOICEBOX_SERVER` — voicebox-server binary (default: Linux
+  dev path, then `/Applications/Voicebox.app/...`, then `/usr/local/bin`).
+- `BEINSTUDIO_CONCAT_BIN` — concat binary (default: Linux dev path, then
+  `/Applications/Concat.app/...`, then `/usr/bin`, `/usr/local/bin`).
+- `BEINSTUDIO_PIPELINE_SCRIPT` — `voicebox-concat-pipeline.py` (default:
+  `~/Library/Application Support/BeinStudio/` on macOS if present, else
+  `~/workspace/bein216/voicebox-concat-pipeline.py`).
+- `BEINSTUDIO_POSTER2CLIP` — `poster2clip.py` (same default rule).
