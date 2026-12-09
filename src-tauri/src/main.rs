@@ -3,6 +3,8 @@
 // except short HTTP reads. No secrets are handled here.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod mgmt;
+
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
@@ -35,7 +37,62 @@ fn output_dir() -> PathBuf {
 }
 
 fn pipeline_script() -> PathBuf {
+    // Env override first (lets a Mac install point at its own copy), then the
+    // macOS app-support dir, then the documented ~/workspace/bein216 default.
+    // If nothing exists, return the default path so error messages point at
+    // the documented location.
+    if let Ok(p) = std::env::var("BEINSTUDIO_PIPELINE_SCRIPT") {
+        let pb = PathBuf::from(&p);
+        if pb.exists() {
+            return pb;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let app_support =
+            home_dir().join("Library/Application Support/BeinStudio/voicebox-concat-pipeline.py");
+        if app_support.exists() {
+            return app_support;
+        }
+    }
     bein_dir().join("voicebox-concat-pipeline.py")
+}
+
+fn poster2clip_script() -> PathBuf {
+    if let Ok(p) = std::env::var("BEINSTUDIO_POSTER2CLIP") {
+        let pb = PathBuf::from(&p);
+        if pb.exists() {
+            return pb;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let app_support =
+            home_dir().join("Library/Application Support/BeinStudio/poster2clip.py");
+        if app_support.exists() {
+            return app_support;
+        }
+    }
+    bein_dir().join("poster2clip.py")
+}
+
+/// Check a CLI tool exists and runs: tries `--version`, then `-version`
+/// (ffmpeg). Returns the first line of its version output on success.
+fn check_cli(cmd: &str) -> Option<String> {
+    for args in [["--version"], ["-version"]] {
+        if let Ok(out) = Command::new(cmd).args(args).output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                let first = s.lines().next().unwrap_or("").trim().to_string();
+                return Some(if first.is_empty() {
+                    cmd.to_string()
+                } else {
+                    first
+                });
+            }
+        }
+    }
+    None
 }
 
 fn voicebox_tmpdir() -> PathBuf {
@@ -166,10 +223,54 @@ struct ExportStarted {
 
 #[derive(Serialize)]
 struct ExportStatus {
+    job_id: u64,
     running: bool,
     exit_code: Option<i32>,
     log_tail: String,
     output_file: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PreflightCheck {
+    label: String,
+    ok: bool,
+    detail: String,
+    /// Button text shown in the UI when the check fails (None = no action).
+    action_label: Option<String>,
+    /// What the action opens: a file/folder path or a URL.
+    action_target: Option<String>,
+}
+
+fn check(label: &str, ok: bool, detail: String) -> PreflightCheck {
+    PreflightCheck {
+        label: label.to_string(),
+        ok,
+        detail,
+        action_label: None,
+        action_target: None,
+    }
+}
+
+fn check_with_action(
+    label: &str,
+    ok: bool,
+    detail: String,
+    action_label: &str,
+    action_target: String,
+) -> PreflightCheck {
+    PreflightCheck {
+        label: label.to_string(),
+        ok,
+        detail,
+        action_label: if ok { None } else { Some(action_label.to_string()) },
+        action_target: if ok { None } else { Some(action_target) },
+    }
+}
+
+#[derive(Serialize)]
+struct Preflight {
+    ready: bool,
+    checks: Vec<PreflightCheck>,
 }
 
 fn read_tail(path: &PathBuf, max_chars: usize) -> String {
@@ -444,7 +545,7 @@ fn export_promo(
     let clip_path: PathBuf = match ext.as_str() {
         "mp4" | "mov" => media_path.clone(),
         "jpg" | "jpeg" | "png" | "webp" => {
-            let p2c = bein_dir().join("poster2clip.py");
+            let p2c = poster2clip_script();
             if !p2c.exists() {
                 return Err(
                     "Poster images need poster2clip.py to become a clip first, and it was not found."
@@ -536,46 +637,55 @@ fn export_status(state: tauri::State<'_, Mutex<State>>) -> ExportStatus {
     let mut guard = state.lock().unwrap();
     let Some(job) = guard.export_job.as_mut() else {
         return ExportStatus {
+            job_id: 0,
             running: false,
             exit_code: None,
             log_tail: "No export has been started.".to_string(),
             output_file: None,
         };
     };
+    let job_id = job.started_unix;
     let log_tail = read_tail(&job.log_path, 2000);
     match job.child.try_wait() {
         Ok(Some(status)) => {
             let code = status.code();
-            // The pipeline writes exactly to job.out_file; fall back to a
-            // newest-mp4 scan only if that file is missing.
-            let output_file = if job.out_file.exists() {
-                Some(job.out_file.to_string_lossy().into_owned())
-            } else {
-                let mut newest: Option<(u64, PathBuf)> = None;
-                if let Ok(rd) = fs::read_dir(output_dir()) {
-                    for entry in rd.flatten() {
-                        let p = entry.path();
-                        if p.extension().map(|e| e == "mp4").unwrap_or(false) {
-                            if let Ok(meta) = entry.metadata() {
-                                if let Ok(mtime) = meta.modified() {
-                                    if let Ok(d) = mtime.duration_since(UNIX_EPOCH) {
-                                        if d.as_secs() >= job.started_unix
-                                            && newest
-                                                .as_ref()
-                                                .map(|(t, _)| d.as_secs() > *t)
-                                                .unwrap_or(true)
-                                        {
-                                            newest = Some((d.as_secs(), p));
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            // The pipeline writes exactly one file: job.out_file
+            // (promo-{job_id}.mp4). Accept ONLY that file, and only if it was
+            // written by this job (mtime >= job start). Never scan the output
+            // folder for "the newest mp4": the folder also holds the silent
+            // intermediate clip-{job_id}.mp4 and older promos, and the old
+            // fallback could hand back the wrong video as if it were the
+            // finished export.
+            let mut log_tail = log_tail;
+            let output_file = match fs::metadata(&job.out_file) {
+                Ok(meta) => {
+                    let fresh = meta
+                        .modified()
+                        .ok()
+                        .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs() >= job.started_unix)
+                        .unwrap_or(false);
+                    if fresh {
+                        Some(job.out_file.to_string_lossy().into_owned())
+                    } else {
+                        log_tail.push_str(&format!(
+                            "\n[BeinStudio] expected output {} exists but is older than this job — ignoring it.",
+                            job.out_file.display()
+                        ));
+                        None
                     }
                 }
-                newest.map(|(_, p)| p.to_string_lossy().into_owned())
+                Err(_) => {
+                    log_tail.push_str(&format!(
+                        "\n[BeinStudio] export finished (code {:?}) but the expected file {} was not created — no video to show.",
+                        code,
+                        job.out_file.display()
+                    ));
+                    None
+                }
             };
             ExportStatus {
+                job_id,
                 running: false,
                 exit_code: code,
                 log_tail,
@@ -583,18 +693,144 @@ fn export_status(state: tauri::State<'_, Mutex<State>>) -> ExportStatus {
             }
         }
         Ok(None) => ExportStatus {
+            job_id,
             running: true,
             exit_code: None,
             log_tail,
             output_file: None,
         },
         Err(e) => ExportStatus {
+            job_id,
             running: false,
             exit_code: None,
             log_tail: format!("{log_tail}\nstatus check failed: {e}"),
             output_file: None,
         },
     }
+}
+
+#[tauri::command]
+fn preflight() -> Preflight {
+    let mut checks: Vec<PreflightCheck> = Vec::new();
+    let vb = voicebox_server_bin();
+    checks.push(if vb.is_some() {
+        check(
+            "Voicebox",
+            true,
+            vb.unwrap().to_string_lossy().into_owned(),
+        )
+    } else {
+        check_with_action(
+            "Voicebox",
+            false,
+            "voicebox-server not found — install Voicebox.app in /Applications".to_string(),
+            "تحميل Voicebox",
+            "https://github.com/jamiepine/voicebox/releases".to_string(),
+        )
+    });
+    let cb = concat_bin();
+    checks.push(if cb.is_some() {
+        check(
+            "Concat",
+            true,
+            cb.unwrap().to_string_lossy().into_owned(),
+        )
+    } else {
+        check_with_action(
+            "Concat",
+            false,
+            "concat binary not found — install Concat.app in /Applications".to_string(),
+            "تحميل Concat",
+            "https://github.com/jub0t/Concat/releases".to_string(),
+        )
+    });
+    let script = pipeline_script();
+    checks.push(if script.exists() {
+        check(
+            "Pipeline script",
+            true,
+            script.to_string_lossy().into_owned(),
+        )
+    } else {
+        check_with_action(
+            "Pipeline script",
+            false,
+            format!(
+                "not found — place voicebox-concat-pipeline.py at {} (or set BEINSTUDIO_PIPELINE_SCRIPT)",
+                script.display()
+            ),
+            "فتح المجلد",
+            bein_dir().to_string_lossy().into_owned(),
+        )
+    });
+    let p2c = poster2clip_script();
+    checks.push(if p2c.exists() {
+        check("poster2clip", true, p2c.to_string_lossy().into_owned())
+    } else {
+        check_with_action(
+            "poster2clip",
+            false,
+            format!(
+                "not found — place poster2clip.py at {} (or set BEINSTUDIO_POSTER2CLIP)",
+                p2c.display()
+            ),
+            "فتح المجلد",
+            bein_dir().to_string_lossy().into_owned(),
+        )
+    });
+    // Export shells out to python3 (pipeline + poster2clip) and ffmpeg
+    // (poster2clip + ffprobe inside the pipeline) — both are hard
+    // requirements, so they are checked here instead of failing mid-export.
+    match check_cli("python3") {
+        Some(v) => checks.push(check("python3", true, v)),
+        None => checks.push(check_with_action(
+            "python3",
+            false,
+            "python3 not found on PATH — on macOS: brew install python".to_string(),
+            "كيفاش نثبّتو",
+            "https://www.python.org/downloads/".to_string(),
+        )),
+    }
+    match check_cli("ffmpeg") {
+        Some(v) => checks.push(check("ffmpeg", true, v)),
+        None => checks.push(check_with_action(
+            "ffmpeg",
+            false,
+            "ffmpeg not found on PATH — on macOS: brew install ffmpeg".to_string(),
+            "كيفاش نثبّتو",
+            "https://ffmpeg.org/download.html".to_string(),
+        )),
+    }
+    let out_ok = fs::create_dir_all(output_dir()).is_ok();
+    checks.push(check(
+        "Output folder",
+        out_ok,
+        output_dir().to_string_lossy().into_owned(),
+    ));
+    let listening = port_listening();
+    let healthy = http_client()
+        .get(format!("{VOICEBOX_URL}/health"))
+        .send()
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    checks.push(check(
+        "Voicebox server",
+        healthy,
+        if healthy {
+            "listening on 127.0.0.1:17493 and healthy".to_string()
+        } else if listening {
+            "listening but /health does not answer yet — wait, then retry".to_string()
+        } else {
+            "not running — press تشغيل to start it".to_string()
+        },
+    ));
+    // "Voicebox server" is soft: the app can start it. Everything else
+    // blocks export.
+    let ready = checks
+        .iter()
+        .filter(|c| c.label != "Voicebox server")
+        .all(|c| c.ok);
+    Preflight { ready, checks }
 }
 
 #[tauri::command]
@@ -610,6 +846,26 @@ fn open_in_concat(project_dir: Option<String>) -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("failed to launch Concat: {e}"))?;
     Ok("Concat launched.".to_string())
+}
+
+#[tauri::command]
+fn open_path(target: String) -> Result<String, String> {
+    let t = target.trim();
+    if t.is_empty() {
+        return Err("Empty target.".to_string());
+    }
+    // Works for folders, files, and URLs (open/xdg-open handle both).
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(not(target_os = "macos"))]
+    let opener = "xdg-open";
+    Command::new(opener)
+        .arg(t)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to open {t}: {e}"))?;
+    Ok(format!("Opened {t}"))
 }
 
 #[tauri::command]
@@ -643,8 +899,25 @@ fn main() {
             list_media,
             export_promo,
             export_status,
+            preflight,
+            open_path,
             open_in_concat,
-            reveal_output
+            reveal_output,
+            mgmt::agents_list,
+            mgmt::agent_add,
+            mgmt::agent_set_status,
+            mgmt::players_list,
+            mgmt::player_add,
+            mgmt::orders_list,
+            mgmt::order_add,
+            mgmt::finance_list,
+            mgmt::finance_add,
+            mgmt::finance_summary,
+            mgmt::counters,
+            mgmt::tracking_list,
+            mgmt::tracking_add,
+            mgmt::jackpot_live,
+            mgmt::mgmt_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running BeinStudio");
